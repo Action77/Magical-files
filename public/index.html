@@ -1,59 +1,52 @@
 <!doctype html>
-<html lang="en">
+<html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#111827">
-  <title>File Repository</title>
+  <meta name="theme-color" content="#1f2a44">
+  <title>ملفات ماجيكال</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#"><span class="brand-mark">FR</span><span>File Repository<small>Document Center</small></span></a>
-    <div class="top-actions">
-      <button id="notifyBtn" class="btn btn-quiet">Enable notifications</button>
-      <button id="loginBtn" class="btn btn-primary">Admin login</button>
-      <button id="logoutBtn" class="btn btn-quiet hidden">Log out</button>
+  <header class="top">
+    <a class="brand" href="#">ملفات ماجيكال</a>
+    <div class="acts">
+      <button id="bellBtn" class="btn ic" aria-label="الإشعارات"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><b id="bellCount" class="hidden">0</b></button>
+      <button id="loginBtn" class="btn pri">دخول المشرف</button>
+      <button id="logoutBtn" class="btn hidden">خروج</button>
     </div>
   </header>
-  <main class="container">
-    <section class="hero">
-      <div><p class="eyebrow">CENTRAL DOCUMENT LIBRARY</p><h1>Files, organized by version.</h1><p class="muted">Browse the latest documents, inspect previous revisions, and download what you need.</p></div>
-      <div class="hero-stat"><strong id="fileCount">0</strong><span>files available</span></div>
+  <main>
+    <section class="intro">
+      <h1>آخر إصدار من كل ملف، والقديم خلفه.</h1>
+      <p id="count" class="mut"></p>
     </section>
     <section id="adminPanel" class="panel hidden">
-      <div class="section-heading"><div><p class="eyebrow">ADMINISTRATION</p><h2>Upload a new version</h2></div><span class="admin-pill">ADMIN</span></div>
-      <form id="uploadForm" class="upload-grid">
-        <label>File group<input name="groupName" required maxlength="100" placeholder="e.g. Exception"></label>
-        <label>Version number<input name="versionNumber" required type="number" min="1" step="1" placeholder="e.g. 9"></label>
-        <label class="wide">Remark<textarea name="remark" maxlength="1000" rows="2" placeholder="Describe what changed in this version"></textarea></label>
-        <label class="wide file-picker">Choose file<input name="file" type="file" required></label>
-        <div class="wide form-footer"><span class="muted">Maximum file size: 50 MB</span><button class="btn btn-primary" type="submit">Upload file</button></div>
+      <h2>رفع ملف جديد</h2>
+      <form id="uploadForm">
+        <input name="file" type="file" required class="drop">
+        <label>المجموعة<input name="groupName" required maxlength="100" placeholder="مثال: ex"></label>
+        <label>رقم الإصدار<input name="versionNumber" required pattern="\d+(\.\d+)*" placeholder="مثال: 9"></label>
+        <p id="groupHint" class="mut wide"></p>
+        <label class="wide">ملاحظة<textarea name="remark" maxlength="1000" rows="2" placeholder="ما الذي تغيّر في هذا الإصدار؟"></textarea></label>
+        <div class="wide foot"><span class="mut">يُستخرج اسم المجموعة والإصدار من اسم الملف تلقائيًا (ex v9 ← ex، 9).</span><button class="btn pri" type="submit">رفع الملف</button></div>
       </form>
       <p id="uploadStatus" class="status" aria-live="polite"></p>
     </section>
-    <section class="library-head">
-      <div><p class="eyebrow">LIBRARY</p><h2>Available files</h2></div>
-      <input id="searchInput" class="search" type="search" placeholder="Search files or remarks...">
-    </section>
+    <div class="bar"><input id="searchInput" type="search" placeholder="ابحث باسم الملف أو الملاحظة"></div>
     <div id="storageNotice" class="notice hidden"></div>
-    <div id="fileList" class="file-list"><div class="empty">Loading files…</div></div>
-    <p class="footnote">Public access is read-only. Upload and delete controls are available to the administrator only.</p>
+    <div id="fileList"><div class="empty">جارٍ التحميل…</div></div>
   </main>
-
-  <dialog id="loginDialog" class="dialog">
-    <form id="loginForm" method="dialog">
-      <button type="button" class="dialog-close" id="closeLogin" aria-label="Close">×</button>
-      <p class="eyebrow">RESTRICTED ACCESS</p><h2>Admin login</h2>
-      <p class="muted">Enter the administrator password.</p>
-      <label>Admin password<input name="password" type="password" required autocomplete="current-password"></label>
-      <button class="btn btn-primary full" type="submit">Sign in</button>
-      <p id="loginStatus" class="status" aria-live="polite"></p>
-    </form>
+  <dialog id="bellDialog">
+    <h2>الإشعارات</h2>
+    <div id="bellList"></div>
+    <div class="foot"><button id="notifyBtn" class="btn">تفعيل إشعارات المتصفح</button><button id="bellClose" class="btn">إغلاق</button></div>
   </dialog>
-  <div id="toast" class="toast" role="status"></div>
+  <div id="toast" role="status"></div>
   <script src="config.js"></script>
-<script src="https://accounts.google.com/gsi/client" defer></script>
-<script src="app.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="app.js"></script>
 </body>
 </html>

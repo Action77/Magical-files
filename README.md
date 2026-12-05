@@ -1,65 +1,41 @@
-# File Repository
+# ملفات ماجيكال
 
-A starter file repository using:
-- GitHub for source control
-- Netlify for the static frontend
-- Cloudflare Workers for the API
-- Cloudflare D1 for metadata
-- Cloudflare R2 for file objects
+الواجهة على Netlify ← دالة `netlify/functions/api.js` ← Google Apps Script ← (Drive للملفات + Sheets للبيانات + OAuth للمشرف).
 
-## Current scope
-- Public file listing and downloads
-- Admin password login
-- Admin upload with group, version number, and remark
-- Admin delete
-- Previous versions are grouped by the explicit group name
-- Maximum upload size: 50 MB
-- Storage warning threshold: 8 GB (soft warning; not a hard quota)
+## الجديد
+- تصميم عربي RTL متجاوب.
+- الملفات المتشابهة (`ex v8`, `ex v9`) تُجمَّع تلقائيًا: يظهر **الأحدث فقط** مع زر «عرض الإصدارات السابقة».
+- المجموعة والإصدار يُستخرجان من اسم الملف عند الرفع (قابلان للتعديل).
+- إشعار عند كل رفع: **إيميل** من Apps Script + جرس داخل الموقع + إشعار متصفح أثناء فتح الموقع.
+- دخول المشرف بحساب Google (بدون كلمة مرور)، والتحقق في الخادم من قائمة `ADMIN_EMAILS`.
 
-## Important security setup
-Never put the admin password, Cloudflare API token, R2 keys, or signing secrets in frontend files or GitHub.
-Set `ADMIN_PASSWORD` and `AUTH_SECRET` as Worker secrets.
-Set `ALLOWED_ORIGIN` as a Worker variable to your Netlify site origin, e.g. `https://your-site.netlify.app`.
+## 1) Apps Script
+1. الصق `apps-script/Code.gs` في مشروعك.
+2. Project Settings ← Script Properties، أضف:
 
-## 1. Create Cloudflare resources
-1. Create an R2 bucket named `file-repository`.
-2. Create a D1 database named `file-repository-db`.
-3. Apply `migrations/0001_init.sql` to the D1 database.
-4. Install Wrangler locally: `npm install -g wrangler`
-5. Log in: `wrangler login`
+| المفتاح | القيمة |
+|---|---|
+| `BACKEND_SECRET` | نفس قيمة `BACKEND_SECRET` في Netlify |
+| `DRIVE_FOLDER_ID` | معرّف مجلد Drive |
+| `SHEET_ID` | معرّف ملف Google Sheet (يُنشأ تبويب `files` تلقائيًا) |
+| `ADMIN_EMAILS` | إيميلات المشرفين مفصولة بفاصلة |
+| `CLIENT_ID` | (اختياري) نفس Client ID للتحقق من التوكن |
+| `NOTIFY_EMAILS` | (اختياري) من يستلم إيميل الرفع، الافتراضي المشرفون |
+| `SITE_URL` | (اختياري) رابط موقعك في الإيميل |
 
-## 2. Configure Worker
-Edit `worker/wrangler.toml` and replace `YOUR_D1_DATABASE_ID` with your D1 database ID.
-From the `worker` directory:
-```bash
-wrangler secret put ADMIN_PASSWORD
-wrangler secret put AUTH_SECRET
-```
-Use a long unique admin password and a random secret of at least 32 characters.
-Then deploy:
-```bash
-wrangler deploy
-```
-Copy the deployed Worker URL.
+3. شغّل الدالة `authorize` مرة واحدة ووافق على الصلاحيات.
+4. Deploy ← Manage deployments ← Edit ← **New version** (Execute as: Me، Access: Anyone). انسخ رابط `/exec`.
 
-## 3. Configure frontend
-Edit `public/config.js` and set `API_BASE` to the deployed Worker URL (without a trailing slash).
+## 2) Drive
+اجعل المجلد **Anyone with the link: Viewer** حتى يعمل التحميل للزوار. يجب أن يكون المشرفون محرّرين (Editor) على المجلد، لأن الرفع يتم مباشرة من المتصفح بحساب المشرف.
 
-## 4. Deploy frontend to Netlify
-Push this repository to GitHub. In Netlify, import the GitHub repository.
-Set the publish directory to `public`. No build command is required.
-After deployment, set the Worker `ALLOWED_ORIGIN` variable to the exact Netlify site origin, then redeploy the Worker.
+## 3) Google Cloud (OAuth)
+في Authorized JavaScript origins أضف رابط Netlify (ورابط الدومين المخصص إن وجد). صلاحية `drive` حساسة؛ اترك التطبيق في Testing وأضف المشرفين كـ Test users، أو انشره للتحقق.
 
-## 5. Test
-- Open the Netlify URL.
-- Public users can browse and download.
-- Sign in with the Admin password to upload or delete.
-- Use a consistent group name for related versions (e.g. `Exception`).
-- Enter the numeric version (e.g. 9 for V9). The highest number is displayed as latest.
+## 4) Netlify
+متغيرات البيئة: `BACKEND_URL` (رابط `/exec`) و`BACKEND_SECRET`. الملف `config.js` يحتوي Client ID. ادفع المشروع إلى GitHub وسيُنشر تلقائيًا.
 
-## Notifications
-This starter includes in-page browser notifications while the site is open and polling for newly uploaded files.
-True background push notifications (when the browser/site is closed) require Web Push VAPID keys and browser subscription setup. That is a separate production step and is not represented as completed here.
-
-## Storage note
-R2's published free allowance is 10 GB-month of Standard storage, 1 million Class A operations/month and 10 million Class B operations/month, with no R2 internet egress fee. 10 GB is the allowance, not a guaranteed hard cap. Configure billing alerts and keep usage below 8 GB for a buffer.
+## ملاحظات
+- حد الرفع 50MB (`MAX_MB` في `config.js`).
+- إيميلات Apps Script محدودة بالحصة اليومية لحسابك (حوالي 100 للحساب المجاني).
+- الإشعار أثناء إغلاق الموقع يصل بالإيميل؛ إشعارات الدفع الحقيقية (Web Push) تحتاج إعدادًا إضافيًا.

@@ -1,476 +1,202 @@
-
 (() => {
-  const API = (window.APP_CONFIG?.API_BASE || "").replace(/\/$/, "");
-  const GOOGLE_CLIENT_ID = window.APP_CONFIG?.GOOGLE_CLIENT_ID || "";
-
+  const C = window.APP_CONFIG || {}, API = (C.API_BASE || "").replace(/\/$/, ""), CID = C.GOOGLE_CLIENT_ID || "", MAX = (C.MAX_MB || 50) * 1048576;
   const $ = id => document.getElementById(id);
+  let files = [], isAdmin = false, known = new Set();
+  const open = new Set(), SK = "mf_tok", SEEN = "mf_seen";
+  const tok = () => { try { const t = JSON.parse(sessionStorage.getItem(SK) || "null"); return t && t.exp > Date.now() ? t.v : ""; } catch { return ""; } };
+  const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmtSize = n => (n = Number(n || 0)) < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
+  const fmtDate = s => new Date(s).toLocaleDateString("ar-SA-u-ca-gregory-nu-latn", { day: "numeric", month: "short", year: "numeric" });
+  const toast = m => { const t = $("toast"); t.textContent = m; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 3000); };
 
-  let files = [];
-  let isAdmin = false;
-  let knownIds = new Set();
-
-  const token = () => sessionStorage.getItem("fr_admin_token") || "";
-
-  const headers = () => token()
-    ? { Authorization: `Bearer ${token()}` }
-    : {};
-
-  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  }[c]));
-
-  const fmtSize = size => {
-    const n = Number(size || 0);
-    return n < 1024 * 1024
-      ? `${(n / 1024).toFixed(0)} KB`
-      : `${(n / 1024 / 1024).toFixed(1)} MB`;
-  };
-
-  const toast = message => {
-    $("toast").textContent = message;
-    $("toast").classList.add("show");
-    setTimeout(() => $("toast").classList.remove("show"), 2800);
-  };
-
-  async function api(path, options = {}) {
-    const response = await fetch(`${API}${path}`, {
-      ...options,
-      headers: {
-        ...headers(),
-        ...(options.headers || {})
-      }
-    });
-
-    const result = await response.json();
-
-    if (!response.ok || result?.ok === false) {
-      throw new Error(result?.error || `Request failed (${response.status})`);
-    }
-
-    return result;
+  async function api(path, o = {}) {
+    let r, j;
+    try { r = await fetch(API + path, { ...o, headers: { ...(tok() ? { Authorization: `Bearer ${tok()}` } : {}), ...(o.headers || {}) } }); j = await r.json(); }
+    catch { throw new Error("تعذّر الاتصال بالخادم."); }
+    if (!r.ok || j?.ok === false) throw new Error(j?.error || `فشل الطلب (${r.status})`);
+    return j;
   }
-
-  function getGoogleAccessToken() {
-    return new Promise((resolve, reject) => {
-      if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID === "PASTE_YOUR_CLIENT_ID_HERE") {
-        reject(new Error("Google Client ID is missing in config.js."));
-        return;
-      }
-
-      if (!window.google?.accounts?.oauth2) {
-        reject(new Error("Google authentication library is not loaded. Refresh the page and try again."));
-        return;
-      }
-
-      const client = google.accounts.oauth2.initTokenClient({
-        client_id: GOOGLE_CLIENT_ID,
-        scope: "https://www.googleapis.com/auth/drive",
-        callback: response => {
-          if (response.error || !response.access_token) {
-            reject(new Error(response.error_description || response.error || "Google authorization failed."));
-            return;
-          }
-
-          resolve(response.access_token);
+  function googleToken() {
+    return new Promise((res, rej) => {
+      if (!CID) return rej(new Error("معرّف Google Client ID غير مضبوط في config.js"));
+      if (!window.google?.accounts?.oauth2) return rej(new Error("لم تُحمَّل مكتبة Google. حدّث الصفحة وحاول مرة أخرى."));
+      google.accounts.oauth2.initTokenClient({
+        client_id: CID, scope: "https://www.googleapis.com/auth/drive email",
+        callback: r => {
+          if (r.error || !r.access_token) return rej(new Error(r.error_description || r.error || "فشل التفويض."));
+          sessionStorage.setItem(SK, JSON.stringify({ v: r.access_token, exp: Date.now() + (Number(r.expires_in || 3600) - 60) * 1000 }));
+          res(r.access_token);
         },
-        error_callback: error => {
-          reject(new Error(error.message || "Google authorization window was closed."));
-        }
-      });
-
-      client.requestAccessToken();
+        error_callback: e => rej(new Error(e.message || "أُغلقت نافذة Google."))
+      }).requestAccessToken();
     });
   }
-
-  async function uploadToGoogleDrive(file, accessToken, folderId) {
-    const mimeType = file.type || "application/octet-stream";
-
-    const initResponse = await fetch(
-      "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json; charset=UTF-8",
-          "X-Upload-Content-Type": mimeType,
-          "X-Upload-Content-Length": String(file.size)
-        },
-        body: JSON.stringify({
-          name: file.name,
-          parents: [folderId]
-        })
-      }
-    );
-
-    if (!initResponse.ok) {
-      const message = await initResponse.text();
-      throw new Error(`Could not start Google Drive upload: ${message}`);
-    }
-
-    const uploadUrl = initResponse.headers.get("Location");
-
-    if (!uploadUrl) {
-      throw new Error("Google Drive did not return an upload URL.");
-    }
-
-    const uploadResponse = await fetch(uploadUrl, {
-      method: "PUT",
-      headers: {
-        "Content-Type": mimeType
-      },
-      body: file
+  async function uploadToDrive(file, token, folderId) {
+    const type = file.type || "application/octet-stream";
+    const init = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": type, "X-Upload-Content-Length": String(file.size) },
+      body: JSON.stringify({ name: file.name, parents: [folderId] })
     });
-
-    if (!uploadResponse.ok) {
-      const message = await uploadResponse.text();
-      throw new Error(`Google Drive upload failed: ${message}`);
-    }
-
-    return await uploadResponse.json();
+    if (!init.ok) throw new Error("تعذّر بدء الرفع إلى Drive: " + await init.text());
+    const url = init.headers.get("Location");
+    if (!url) throw new Error("لم يُرجع Drive رابط الرفع.");
+    const up = await fetch(url, { method: "PUT", headers: { "Content-Type": type }, body: file });
+    if (!up.ok) throw new Error("فشل الرفع إلى Drive: " + await up.text());
+    return up.json();
   }
 
+  // ---- الإصدارات: استخراج المجموعة والرقم من اسم الملف ----
+  function parseName(name) {
+    const base = name.replace(/\.[^.]+$/, "").trim();
+    const m = base.match(/^(.*?)[\s_\-.(\[]+(?:v|ver|version|إصدار)[\s_\-.]*(\d+(?:\.\d+)*)[\s)\]]*$/i);
+    return m && m[1].trim() ? { group: m[1].replace(/[_\-.\s]+$/, "").trim(), version: m[2] } : { group: base, version: "" };
+  }
+  const cmpVer = (a, b) => {
+    const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+    return 0;
+  };
+  const byVer = (a, b) => cmpVer(b.version_number, a.version_number) || b.created_at.localeCompare(a.created_at);
+  const keyOf = f => (f.group_name || f.original_name).trim().toLowerCase();
   function groupFiles(list) {
-    const groups = new Map();
-
-    list.forEach(file => {
-      const key = (file.group_name || file.original_name).trim().toLowerCase();
-
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(file);
-    });
-
-    return [...groups.values()].map(items => {
-      items.sort((a, b) =>
-        Number(b.version_number) - Number(a.version_number) ||
-        b.created_at.localeCompare(a.created_at)
-      );
-
-      return {
-        latest: items[0],
-        older: items.slice(1)
-      };
-    }).sort((a, b) =>
-      a.latest.group_name.localeCompare(b.latest.group_name)
-    );
+    const m = new Map();
+    list.forEach(f => { const k = keyOf(f); (m.get(k) || m.set(k, []).get(k)).push(f); });
+    return [...m].map(([key, items]) => (items.sort(byVer), { key, latest: items[0], older: items.slice(1) }))
+      .sort((a, b) => b.latest.created_at.localeCompare(a.latest.created_at));
+  }
+  function nextVersion(group) {
+    const items = files.filter(f => keyOf(f) === group.trim().toLowerCase()).sort(byVer);
+    if (!items.length) return "1";
+    const p = items[0].version_number.split("."); p[p.length - 1] = Number(p[p.length - 1]) + 1;
+    return p.join(".");
   }
 
-  function fileCard(group) {
-    const file = group.latest;
-    const older = group.older;
-
-    const ext = (file.original_name.split(".").pop() || "FILE")
-      .slice(0, 4)
-      .toUpperCase();
-
-    const download = esc(file.download_url || "#");
-
-    return `<article class="file-card">
-      <div class="file-main">
-        <div class="file-icon">${esc(ext)}</div>
-        <div class="file-info">
-          <div class="file-title">
-            ${esc(file.original_name)}
-            <span class="latest">LATEST · V${esc(file.version_number)}</span>
-          </div>
-          <div class="file-meta">
-            ${esc(file.group_name)} · ${fmtSize(file.size_bytes)} · ${new Date(file.created_at).toLocaleString()}
-          </div>
-          <div class="remark">${esc(file.remark || "No remark added.")}</div>
-        </div>
-        <div class="file-actions">
-          <a class="download-link" href="${download}" target="_blank" rel="noopener">↓ Download</a>
-          ${isAdmin ? `<button class="btn btn-danger" data-delete="${esc(file.id)}">Delete</button>` : ""}
-        </div>
-      </div>
-
-      ${older.length ? `
-        <button class="version-toggle" data-toggle="${esc(file.id)}">
-          ⌄ Show ${older.length} previous version${older.length === 1 ? "" : "s"}
-        </button>
-
-        <div class="versions hidden" id="versions-${esc(file.id)}">
-          ${older.map(version => `
-            <div class="version-row">
-              <div>
-                <strong>${esc(version.original_name)} · V${esc(version.version_number)}</strong>
-                <div class="file-meta">
-                  ${fmtSize(version.size_bytes)} · ${new Date(version.created_at).toLocaleString()}
-                </div>
-                <div class="remark">${esc(version.remark || "No remark added.")}</div>
-              </div>
-              <a class="download-link" href="${esc(version.download_url || "#")}" target="_blank" rel="noopener">↓ Download</a>
-              ${isAdmin ? `<button class="btn btn-danger" data-delete="${esc(version.id)}">Delete</button>` : ""}
-            </div>
-          `).join("")}
-        </div>
-      ` : ""}
+  // ---- العرض ----
+  const ext = f => (f.original_name.split(".").pop() || "FILE").slice(0, 4).toUpperCase();
+  function card(g) {
+    const f = g.latest, n = g.older.length, isOpen = open.has(g.key), fresh = Date.now() - new Date(f.created_at) < 2592e5;
+    const del = id => isAdmin ? `<button class="btn dng" data-delete="${esc(id)}">حذف</button>` : "";
+    return `<article class="card"><div class="row">
+      <div class="ext">${esc(ext(f))}</div>
+      <div class="info"><h3>${esc(f.original_name)}</h3>
+        <div class="meta"><span class="chip">الأحدث · v${esc(f.version_number)}</span>${fresh ? '<span class="chip new">جديد</span>' : ""}<span>${fmtSize(f.size_bytes)}</span><span>${fmtDate(f.created_at)}</span></div>
+        <p class="rem">${esc(f.remark)}</p></div>
+      <div class="side"><a class="btn pri" href="${esc(f.download_url)}" target="_blank" rel="noopener">تحميل</a>${del(f.id)}</div></div>
+      ${n ? `<button class="more" data-toggle="${esc(g.key)}" aria-expanded="${isOpen}">${isOpen ? "إخفاء" : "عرض"} الإصدارات السابقة (${n})</button>` : ""}
+      ${n && isOpen ? `<div class="old">${g.older.map(o => `<div class="row"><div class="info"><h3>${esc(o.original_name)}</h3>
+        <div class="meta"><span>v${esc(o.version_number)}</span><span>${fmtSize(o.size_bytes)}</span><span>${fmtDate(o.created_at)}</span></div><p class="rem">${esc(o.remark)}</p></div>
+        <div class="side"><a class="btn" href="${esc(o.download_url)}" target="_blank" rel="noopener">تحميل</a>${del(o.id)}</div></div>`).join("")}</div>` : ""}
     </article>`;
   }
-
   function render() {
-    const query = $("searchInput").value.trim().toLowerCase();
-
-    const filtered = files.filter(file =>
-      [
-        file.original_name,
-        file.group_name,
-        file.remark
-      ].join(" ").toLowerCase().includes(query)
-    );
-
-    const groups = groupFiles(filtered);
-
-    $("fileCount").textContent = files.length;
-
-    $("fileList").innerHTML = groups.length
-      ? groups.map(fileCard).join("")
-      : `<div class="empty">No matching files found.</div>`;
-
+    const q = $("searchInput").value.trim().toLowerCase();
+    const gs = groupFiles(files.filter(f => [f.original_name, f.group_name, f.remark].join(" ").toLowerCase().includes(q)));
+    $("count").textContent = `${groupFiles(files).length} ملف · ${files.length} إصدار`;
+    $("fileList").innerHTML = gs.length ? gs.map(card).join("") : `<div class="empty">${files.length ? "لا توجد نتائج مطابقة." : "لا توجد ملفات بعد."}</div>`;
     $("adminPanel").classList.toggle("hidden", !isAdmin);
     $("loginBtn").classList.toggle("hidden", isAdmin);
     $("logoutBtn").classList.toggle("hidden", !isAdmin);
+    const n = unseen().length; $("bellCount").textContent = n; $("bellCount").classList.toggle("hidden", !n);
   }
 
-  async function loadFiles(initial = false) {
+  // ---- الإشعارات ----
+  const seen = () => Number(localStorage.getItem(SEEN) || 0);
+  const unseen = () => files.filter(f => new Date(f.created_at) > seen());
+  async function loadFiles(initial) {
     try {
-      const data = await api("/api/files");
-      const next = data.files || [];
-
+      const next = (await api("/api/files")).files || [];
       if (!initial) {
-        const newFiles = next.filter(file => !knownIds.has(file.id));
-
-        if (newFiles.length && "Notification" in window &&
-            Notification.permission === "granted") {
-          const file = newFiles[0];
-
-          const notification = new Notification("New file uploaded", {
-            body: `${file.original_name}\n${file.remark || ""}`,
-            tag: file.id
-          });
-
-          notification.onclick = () => {
-            window.open(file.download_url, "_blank", "noopener");
-            notification.close();
-          };
+        const fresh = next.filter(f => !known.has(f.id));
+        if (fresh.length) {
+          toast(`ملف جديد: ${fresh[0].original_name}`);
+          if ("Notification" in window && Notification.permission === "granted") new Notification("ملف جديد", { body: `${fresh[0].original_name}\n${fresh[0].remark || ""}` });
         }
       }
-
-      files = next;
-      knownIds = new Set(files.map(file => file.id));
-
-      const used = files.reduce(
-        (sum, file) => sum + Number(file.size_bytes || 0),
-        0
-      );
-
-      $("storageNotice").classList.toggle(
-        "hidden",
-        used < 8 * 1024 * 1024 * 1024
-      );
-
-      $("storageNotice").textContent =
-        `Storage warning: approximately ${(used / 1024 / 1024 / 1024).toFixed(2)} GB is recorded in the repository.`;
-
+      files = next; known = new Set(files.map(f => f.id));
+      const used = files.reduce((s, f) => s + Number(f.size_bytes || 0), 0);
+      $("storageNotice").classList.toggle("hidden", used < 8 * 1073741824);
+      $("storageNotice").textContent = `تنبيه: حجم الملفات المسجّلة ≈ ${(used / 1073741824).toFixed(2)} GB، ومساحة Google Drive المجانية 15 GB.`;
       render();
-
-    } catch (error) {
-      $("fileList").innerHTML =
-        `<div class="empty">${esc(error.message)}</div>`;
-    }
+    } catch (e) { if (initial) $("fileList").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }
+  $("bellBtn").onclick = () => {
+    const list = unseen().length ? unseen() : [...files].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5);
+    $("bellList").innerHTML = list.length ? list.map(f => `<div><a href="${esc(f.download_url)}" target="_blank" rel="noopener">${esc(f.original_name)}</a><div class="mut">v${esc(f.version_number)} · ${fmtDate(f.created_at)}</div></div>`).join("") : '<p class="mut">لا توجد إشعارات.</p>';
+    $("bellDialog").showModal();
+    localStorage.setItem(SEEN, String(Date.now())); render();
+  };
+  $("bellClose").onclick = () => $("bellDialog").close();
+  $("notifyBtn").onclick = async () => {
+    if (!("Notification" in window)) return toast("المتصفح لا يدعم الإشعارات.");
+    toast((await Notification.requestPermission()) === "granted" ? "فُعّلت الإشعارات أثناء فتح الموقع." : "لم يُمنح إذن الإشعارات.");
+  };
 
-  $("loginBtn").onclick = () => $("loginDialog").showModal();
-
-  $("closeLogin").onclick = () => $("loginDialog").close();
-
-  $("loginForm").onsubmit = async event => {
-    event.preventDefault();
-
-    $("loginStatus").textContent = "Signing in…";
-
+  // ---- المشرف ----
+  $("loginBtn").onclick = async () => {
     try {
-      const password = new FormData(event.currentTarget).get("password");
-
-      const result = await api("/api/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ password })
-      });
-
-      sessionStorage.setItem("fr_admin_token", result.token);
-
-      isAdmin = true;
-
-      $("loginDialog").close();
-      event.currentTarget.reset();
-
-      await loadFiles(true);
-      toast("Admin access enabled.");
-
-    } catch (error) {
-      $("loginStatus").textContent = error.message;
-    }
+      await googleToken();
+      if (!(await api("/api/me")).admin) { sessionStorage.removeItem(SK); return toast("هذا الحساب ليس ضمن المشرفين."); }
+      isAdmin = true; render(); toast("تم تسجيل الدخول.");
+    } catch (e) { toast(e.message); }
   };
+  $("logoutBtn").onclick = () => { sessionStorage.removeItem(SK); isAdmin = false; render(); toast("تم تسجيل الخروج."); };
 
-  $("logoutBtn").onclick = () => {
-    sessionStorage.removeItem("fr_admin_token");
-    isAdmin = false;
-    render();
-    toast("Signed out.");
+  const form = $("uploadForm");
+  form.elements.file.onchange = () => {
+    const f = form.elements.file.files[0]; if (!f) return;
+    const p = parseName(f.name);
+    form.elements.groupName.value = p.group;
+    form.elements.versionNumber.value = p.version || nextVersion(p.group);
+    hint();
   };
-
-  $("uploadForm").onsubmit = async event => {
-    event.preventDefault();
-
-    if (!isAdmin || !token()) {
-      $("uploadStatus").textContent = "Admin login is required.";
-      return;
-    }
-
-    const form = new FormData(event.currentTarget);
-
-    const file = form.get("file");
-    const groupName = String(form.get("groupName") || "").trim();
-    const versionNumber = Number(form.get("versionNumber"));
-    const remark = String(form.get("remark") || "").trim();
-
-    if (!file || !file.size) {
-      $("uploadStatus").textContent = "Please choose a file.";
-      return;
-    }
-
-    if (file.size > 50 * 1024 * 1024) {
-      $("uploadStatus").textContent = "File exceeds the 50 MB limit.";
-      return;
-    }
-
-    if (!groupName || !Number.isInteger(versionNumber) || versionNumber < 1) {
-      $("uploadStatus").textContent = "Enter a valid group name and version number.";
-      return;
-    }
-
-    const submitButton = event.currentTarget.querySelector('button[type="submit"]');
-    submitButton.disabled = true;
-
+  form.elements.groupName.oninput = hint;
+  function hint() {
+    const g = form.elements.groupName.value.trim();
+    const items = g ? files.filter(f => keyOf(f) === g.toLowerCase()).sort(byVer) : [];
+    $("groupHint").textContent = items.length ? `مجموعة موجودة، آخر إصدار فيها v${items[0].version_number}. سيصبح هذا الرفع إصدارًا جديدًا ضمنها.` : g ? "مجموعة جديدة." : "";
+  }
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(form), file = fd.get("file"), groupName = String(fd.get("groupName")).trim(), versionNumber = String(fd.get("versionNumber")).trim(), remark = String(fd.get("remark")).trim();
+    const st = $("uploadStatus"), btn = form.querySelector('[type="submit"]');
+    if (!file || !file.size) return st.textContent = "اختر ملفًا.";
+    if (file.size > MAX) return st.textContent = `حجم الملف أكبر من ${C.MAX_MB || 50} MB.`;
+    if (!groupName || !/^\d+(\.\d+)*$/.test(versionNumber)) return st.textContent = "أدخل اسم مجموعة ورقم إصدار صحيحًا.";
+    btn.disabled = true;
     try {
-      $("uploadStatus").textContent = "Waiting for Google authorization…";
-
-      const accessToken = await getGoogleAccessToken();
-
-      $("uploadStatus").textContent = "Preparing Google Drive upload…";
-
-      const config = await api("/api/config");
-
-      if (!config.driveFolderId) {
-        throw new Error("Google Drive repository folder is not configured.");
-      }
-
-      $("uploadStatus").textContent = "Uploading file directly to Google Drive…";
-
-      const uploaded = await uploadToGoogleDrive(
-        file,
-        accessToken,
-        config.driveFolderId
-      );
-
-      if (!uploaded.id) {
-        throw new Error("Google Drive did not return a file ID.");
-      }
-
-      $("uploadStatus").textContent = "Saving file information…";
-
-      await api("/api/register-upload", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          driveFileId: uploaded.id,
-          originalName: file.name,
-          groupName,
-          versionNumber,
-          remark,
-          sizeBytes: file.size,
-          mimeType: file.type || "application/octet-stream"
-        })
-      });
-
-      event.currentTarget.reset();
-
-      $("uploadStatus").textContent = "Upload completed.";
-      toast("File uploaded successfully.");
-
-      await loadFiles(true);
-
-    } catch (error) {
-      $("uploadStatus").textContent = error.message;
-    } finally {
-      submitButton.disabled = false;
-    }
+      st.textContent = "بانتظار تفويض Google…";
+      const t = tok() || await googleToken();
+      const cfg = await api("/api/config");
+      if (!cfg.driveFolderId) throw new Error("مجلد Drive غير مضبوط في الخادم.");
+      st.textContent = "جارٍ رفع الملف إلى Google Drive…";
+      const up = await uploadToDrive(file, t, cfg.driveFolderId);
+      if (!up.id) throw new Error("لم يُرجع Drive معرّف الملف.");
+      st.textContent = "جارٍ حفظ البيانات…";
+      await api("/api/register-upload", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ driveFileId: up.id, originalName: file.name, groupName, versionNumber, remark, sizeBytes: file.size, mimeType: file.type || "application/octet-stream" }) });
+      form.reset(); $("groupHint").textContent = "";
+      st.textContent = "تم الرفع، وأُرسل إشعار بالبريد.";
+      toast("تم رفع الملف."); await loadFiles(true);
+    } catch (err) { st.textContent = err.message; }
+    finally { btn.disabled = false; }
   };
 
-  $("fileList").addEventListener("click", async event => {
-    const toggle = event.target.closest("[data-toggle]");
-
-    if (toggle) {
-      $(`versions-${toggle.dataset.toggle}`).classList.toggle("hidden");
-
-      toggle.textContent = toggle.textContent.includes("Show")
-        ? "⌃ Hide previous versions"
-        : "⌄ Show previous versions";
-    }
-
-    const deleteButton = event.target.closest("[data-delete]");
-
-    if (deleteButton && confirm("Delete this file version?")) {
-      try {
-        await api(`/api/files/${encodeURIComponent(deleteButton.dataset.delete)}`, {
-          method: "DELETE"
-        });
-
-        toast("File deleted.");
-        await loadFiles(true);
-
-      } catch (error) {
-        toast(error.message);
-      }
+  $("fileList").addEventListener("click", async e => {
+    const t = e.target.closest("[data-toggle]");
+    if (t) { const k = t.dataset.toggle; open.has(k) ? open.delete(k) : open.add(k); render(); return; }
+    const d = e.target.closest("[data-delete]");
+    if (d && confirm("حذف هذا الإصدار نهائيًا؟")) {
+      try { await api(`/api/files/${encodeURIComponent(d.dataset.delete)}`, { method: "DELETE" }); toast("تم الحذف."); await loadFiles(true); }
+      catch (err) { toast(err.message); }
     }
   });
-
   $("searchInput").oninput = render;
 
-  $("notifyBtn").onclick = async () => {
-    if (!("Notification" in window)) {
-      return toast("This browser does not support notifications.");
-    }
-
-    const permission = await Notification.requestPermission();
-
-    toast(
-      permission === "granted"
-        ? "Notifications enabled while the site is open."
-        : "Notification permission was not granted."
-    );
-  };
-
-  async function start() {
-    try {
-      const me = await api("/api/me");
-      isAdmin = !!me.admin;
-    } catch {
-      isAdmin = false;
-    }
-
+  (async () => {
+    if (!seen()) localStorage.setItem(SEEN, String(Date.now()));
+    if (tok()) { try { isAdmin = !!(await api("/api/me")).admin; } catch { isAdmin = false; } }
     await loadFiles(true);
-
     setInterval(() => loadFiles(false), 60000);
-  }
-
-  start();
+  })();
 })();
