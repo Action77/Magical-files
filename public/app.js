@@ -54,10 +54,22 @@
   }
 
   // ---- versions: group and version come from the file name ----
+  // "JP Update-7.4 Frm 04 Dec 25" -> group "JP Update", version "7.4", extra "Frm 04 Dec 25"
   function parseName(name) {
     const base = name.replace(/\.[^.]+$/, "").trim();
-    const m = base.match(/^(.*?)[\s_\-.(\[]+(?:v|ver|version)[\s_\-.]*(\d+(?:\.\d+)*)[\s)\]]*$/i);
-    return m && m[1].trim() ? { group: m[1].replace(/[_\-.\s]+$/, "").trim(), version: m[2] } : { group: base, version: "" };
+    const m = base.match(/^(.*?)[\s_\-.(\[]+(?:(?:v|ver|version)[\s_\-.]*(\d+(?:\.\d+)*)|(\d{1,3}(?:\.\d+)*))(?=$|[\s_\-)\]])(.*)$/i);
+    if (!m || !m[1].trim()) return { group: base, version: "", extra: "" };
+    return { group: m[1].replace(/[_\-.\s]+$/, "").trim(), version: m[2] || m[3], extra: m[4].replace(/^[\s_\-.)\]]+|[\s_\-.(\[]+$/g, "").trim() };
+  }
+  const cleanName = (group, ver, orig) => `${group} V${ver}${(orig.match(/\.[^.]+$/) || [""])[0]}`;
+  // older uploads whose group was the whole file name: split them into group / version / remark
+  function heal(f) {
+    const base = String(f.original_name || "").replace(/\.[^.]+$/, "").trim();
+    if (!f.group_name || f.group_name.trim() !== base) return f;
+    const p = parseName(base);
+    if (!p.version) return f;
+    return { ...f, group_name: p.group, version_number: p.version, original_name: cleanName(p.group, p.version, f.original_name),
+      remark: [p.extra, f.remark].filter(Boolean).join(" · ") };
   }
   const cmpVer = (a, b) => {
     const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
@@ -112,7 +124,7 @@
   const unseen = () => files.filter(f => new Date(f.created_at) > seen());
   async function loadFiles(initial) {
     try {
-      const next = (await api("/api/files")).files || [];
+      const next = ((await api("/api/files")).files || []).map(heal);
       if (!initial) { const fresh = next.filter(f => !known.has(f.id)); if (fresh.length) toast(`New file: ${fresh[0].original_name} (v${fresh[0].version_number})`); }
       files = next; known = new Set(files.map(f => f.id));
       const used = files.reduce((s, f) => s + Number(f.size_bytes || 0), 0);
@@ -171,6 +183,7 @@
     const p = parseName(f.name);
     form.elements.groupName.value = p.group;
     form.elements.versionNumber.value = p.version || nextVersion(p.group);
+    const rm = form.elements.remark; if (!rm.value.trim() || rm.dataset.auto === "1") { rm.value = p.extra; rm.dataset.auto = p.extra ? "1" : ""; }
     hint();
   };
   form.elements.groupName.oninput = hint;
@@ -181,7 +194,8 @@
   }
   form.onsubmit = async e => {
     e.preventDefault();
-    const fd = new FormData(form), file = fd.get("file"), groupName = String(fd.get("groupName")).trim(), versionNumber = String(fd.get("versionNumber")).trim(), remark = String(fd.get("remark")).trim();
+    const fd = new FormData(form), file0 = fd.get("file"), groupName = String(fd.get("groupName")).trim(), versionNumber = String(fd.get("versionNumber")).trim(), remark = String(fd.get("remark")).trim();
+    const file = file0 && file0.size && groupName && /^\d+(\.\d+)*$/.test(versionNumber) ? new File([file0], cleanName(groupName, versionNumber, file0.name), { type: file0.type }) : file0;
     const st = $("uploadStatus"), btn = form.querySelector('[type="submit"]');
     if (!file || !file.size) return st.textContent = "Choose a file.";
     if (file.size > MAX) return st.textContent = `The file is larger than ${C.MAX_MB || 50} MB.`;
