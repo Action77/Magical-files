@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <title>File Repository</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#"><span class="brand-mark">FR</span><span>File Repository<small>Document Center</small></span></a>
+    <div class="top-actions">
+      <button id="notifyBtn" class="btn btn-quiet">Enable notifications</button>
+      <button id="loginBtn" class="btn btn-primary">Admin login</button>
+      <button id="logoutBtn" class="btn btn-quiet hidden">Log out</button>
+    </div>
+  </header>
+  <main class="container">
+    <section class="hero">
+      <div><p class="eyebrow">CENTRAL DOCUMENT LIBRARY</p><h1>Files, organized by version.</h1><p class="muted">Browse the latest documents, inspect previous revisions, and download what you need.</p></div>
+      <div class="hero-stat"><strong id="fileCount">0</strong><span>files available</span></div>
+    </section>
+    <section id="adminPanel" class="panel hidden">
+      <div class="section-heading"><div><p class="eyebrow">ADMINISTRATION</p><h2>Upload a new version</h2></div><span class="admin-pill">ADMIN</span></div>
+      <form id="uploadForm" class="upload-grid">
+        <label>File group<input name="groupName" required maxlength="100" placeholder="e.g. Exception"></label>
+        <label>Version number<input name="versionNumber" required type="number" min="1" step="1" placeholder="e.g. 9"></label>
+        <label class="wide">Remark<textarea name="remark" maxlength="1000" rows="2" placeholder="Describe what changed in this version"></textarea></label>
+        <label class="wide file-picker">Choose file<input name="file" type="file" required></label>
+        <div class="wide form-footer"><span class="muted">Maximum file size: 50 MB</span><button class="btn btn-primary" type="submit">Upload file</button></div>
+      </form>
+      <p id="uploadStatus" class="status" aria-live="polite"></p>
+    </section>
+    <section class="library-head">
+      <div><p class="eyebrow">LIBRARY</p><h2>Available files</h2></div>
+      <input id="searchInput" class="search" type="search" placeholder="Search files or remarks...">
+    </section>
+    <div id="storageNotice" class="notice hidden"></div>
+    <div id="fileList" class="file-list"><div class="empty">Loading files…</div></div>
+    <p class="footnote">Public access is read-only. Upload and delete controls are available to the administrator only.</p>
+  </main>
+
+  <dialog id="loginDialog" class="dialog">
+    <form id="loginForm" method="dialog">
+      <button type="button" class="dialog-close" id="closeLogin" aria-label="Close">×</button>
+      <p class="eyebrow">RESTRICTED ACCESS</p><h2>Admin login</h2>
+      <p class="muted">Enter the administrator password.</p>
+      <label>Admin password<input name="password" type="password" required autocomplete="current-password"></label>
+      <button class="btn btn-primary full" type="submit">Sign in</button>
+      <p id="loginStatus" class="status" aria-live="polite"></p>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

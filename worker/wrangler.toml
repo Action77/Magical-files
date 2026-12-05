@@ -1,0 +1,17 @@
+name = "file-repository-api"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "file-repository"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "file-repository-db"
+database_id = "YOUR_D1_DATABASE_ID"
+migrations_dir = "../migrations"
+
+[vars]
+ALLOWED_ORIGIN = "https://YOUR-SITE.netlify.app"
+MAX_FILE_BYTES = "52428800"
