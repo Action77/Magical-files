@@ -1,4 +1,4 @@
 window.APP_CONFIG = {
   API_BASE: "",
-  GOOGLE_CLIENT_ID: "PASTE_YOUR_CLIENT_ID_HERE"
+  GOOGLE_CLIENT_ID: "824133784291-1h64n03dbgs761jaqdkvimgbkcjg2d41.apps.googleusercontent.com"
 };
