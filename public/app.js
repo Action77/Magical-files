@@ -177,10 +177,21 @@
   };
   $("logoutBtn").onclick = () => { sessionStorage.removeItem(SK); isAdmin = false; render(); toast("Signed out."); };
 
-  const form = $("uploadForm");
+  const form = $("uploadForm"), fld = ["groupName", "versionNumber", "remark"];
+  const isMulti = () => form.elements.file.files.length > 1;
   form.elements.file.onchange = () => {
-    const f = form.elements.file.files[0]; if (!f) return;
-    const p = parseName(f.name);
+    const list = [...form.elements.file.files], multi = list.length > 1;
+    fld.forEach(n => { const el = form.elements[n]; el.disabled = multi; if (n !== "remark") el.required = !multi; if (multi) el.value = ""; });
+    $("groupHint").style.whiteSpace = "pre-line";
+    if (!list.length) return hint();
+    if (multi) {
+      $("groupHint").textContent = `${list.length} files. Group, version and remark are read from each file name:\n` + list.map(f => {
+        const p = parseName(f.name);
+        return `• ${f.name} → ${p.group} V${p.version || "next"}${p.extra ? " · " + p.extra : ""}`;
+      }).join("\n");
+      return;
+    }
+    const f = list[0], p = parseName(f.name);
     form.elements.groupName.value = p.group;
     form.elements.versionNumber.value = p.version || nextVersion(p.group);
     const rm = form.elements.remark; if (!rm.value.trim() || rm.dataset.auto === "1") { rm.value = p.extra; rm.dataset.auto = p.extra ? "1" : ""; }
@@ -188,32 +199,46 @@
   };
   form.elements.groupName.oninput = hint;
   function hint() {
+    if (isMulti()) return;
     const g = form.elements.groupName.value.trim();
     const items = g ? files.filter(f => keyOf(f) === g.toLowerCase()).sort(byVer) : [];
     $("groupHint").textContent = items.length ? `Existing group. Its latest version is v${items[0].version_number}; this upload becomes a new version.` : g ? "New group." : "";
   }
   form.onsubmit = async e => {
     e.preventDefault();
-    const fd = new FormData(form), file0 = fd.get("file"), groupName = String(fd.get("groupName")).trim(), versionNumber = String(fd.get("versionNumber")).trim(), remark = String(fd.get("remark")).trim();
-    const file = file0 && file0.size && groupName && /^\d+(\.\d+)*$/.test(versionNumber) ? new File([file0], cleanName(groupName, versionNumber, file0.name), { type: file0.type }) : file0;
+    const list = [...form.elements.file.files], multi = list.length > 1;
     const st = $("uploadStatus"), btn = form.querySelector('[type="submit"]');
-    if (!file || !file.size) return st.textContent = "Choose a file.";
-    if (file.size > MAX) return st.textContent = `The file is larger than ${C.MAX_MB || 50} MB.`;
-    if (!groupName || !/^\d+(\.\d+)*$/.test(versionNumber)) return st.textContent = "Enter a group name and a valid version number.";
+    if (!list.length) return st.textContent = "Choose a file.";
+    const big = list.find(f => !f.size || f.size > MAX);
+    if (big) return st.textContent = big.size ? `${big.name} is larger than ${C.MAX_MB || 50} MB.` : `${big.name} is empty.`;
+    if (!multi && (!form.elements.groupName.value.trim() || !/^\d+(\.\d+)*$/.test(form.elements.versionNumber.value.trim()))) return st.textContent = "Enter a group name and a valid version number.";
+    const manual = multi ? null : { groupName: form.elements.groupName.value.trim(), versionNumber: form.elements.versionNumber.value.trim(), remark: form.elements.remark.value.trim() };
     btn.disabled = true;
+    const failed = []; let done = 0;
     try {
       st.textContent = "Waiting for Google authorization…";
       const t = tok() || await googleToken();
       const cfg = await api("/api/config");
       if (!cfg.driveFolderId) throw new Error("The Drive folder is not configured on the server.");
-      st.textContent = "Uploading to Google Drive…";
-      const up = await uploadToDrive(file, t, cfg.driveFolderId);
-      if (!up.id) throw new Error("Drive did not return a file ID.");
-      st.textContent = "Saving file details and sending notifications…";
-      await post("/api/register-upload", { driveFileId: up.id, originalName: file.name, groupName, versionNumber, remark, sizeBytes: file.size, mimeType: file.type || "application/octet-stream" });
-      form.reset(); $("groupHint").textContent = "";
-      st.textContent = "Uploaded. Subscribers have been notified.";
-      toast("File uploaded."); await loadFiles(true);
+      for (const [i, f0] of list.entries()) {
+        const label = multi ? `(${i + 1}/${list.length}) ` : "";
+        try {
+          const p = parseName(f0.name);
+          const groupName = manual ? manual.groupName : p.group;
+          const versionNumber = manual ? manual.versionNumber : (p.version || nextVersion(groupName));
+          const remark = manual ? manual.remark : p.extra;
+          const file = new File([f0], cleanName(groupName, versionNumber, f0.name), { type: f0.type });
+          st.textContent = `${label}Uploading ${file.name} to Google Drive…`;
+          const up = await uploadToDrive(file, t, cfg.driveFolderId);
+          if (!up.id) throw new Error("Drive did not return a file ID.");
+          st.textContent = `${label}Saving file details and sending notifications…`;
+          await post("/api/register-upload", { driveFileId: up.id, originalName: file.name, groupName, versionNumber, remark, sizeBytes: file.size, mimeType: file.type || "application/octet-stream" });
+          done++; await loadFiles(true);
+        } catch (err) { failed.push(`${f0.name}: ${err.message}`); }
+      }
+      if (done) { form.reset(); fld.forEach(n => { form.elements[n].disabled = false; }); form.elements.groupName.required = form.elements.versionNumber.required = true; $("groupHint").textContent = ""; }
+      st.textContent = failed.length ? `Uploaded ${done} of ${list.length}. Failed:\n${failed.join("\n")}` : (multi ? `Uploaded ${done} files. Subscribers have been notified.` : "Uploaded. Subscribers have been notified.");
+      toast(done ? (multi ? `${done} files uploaded.` : "File uploaded.") : "Upload failed.");
     } catch (err) { st.textContent = err.message; }
     finally { btn.disabled = false; }
   };

@@ -31,14 +31,14 @@
       <p id="count" class="mut"></p>
     </section>
     <section id="adminPanel" class="panel hidden">
-      <h2>Upload a file</h2>
+      <h2>Upload files</h2>
       <form id="uploadForm">
-        <input name="file" type="file" required class="drop">
+        <input name="file" type="file" multiple required class="drop">
         <label>Group<input name="groupName" required maxlength="100" placeholder="e.g. ex"></label>
         <label>Version<input name="versionNumber" required pattern="\d+(\.\d+)*" placeholder="e.g. 9"></label>
         <p id="groupHint" class="mut wide"></p>
         <label class="wide">Remark<textarea name="remark" maxlength="1000" rows="2" placeholder="What changed in this version?"></textarea></label>
-        <div class="wide foot"><span class="mut">Group and version are read from the file name (ex v9 → ex, 9).</span><button class="btn pri" type="submit">Upload</button></div>
+        <div class="wide foot"><span class="mut">Group and version are read from the file name (ex v9 → ex, 9). You can choose several files at once.</span><button class="btn pri" type="submit">Upload</button></div>
       </form>
       <p id="uploadStatus" class="status" aria-live="polite"></p>
     </section>
