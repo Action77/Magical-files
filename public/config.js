@@ -1,4 +1,4 @@
-
 window.APP_CONFIG = {
-  API_BASE: ""
+  API_BASE: "",
+  GOOGLE_CLIENT_ID: "PASTE_YOUR_CLIENT_ID_HERE"
 };
