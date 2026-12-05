@@ -1,48 +1,56 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#1f2a44">
-  <title>ملفات ماجيكال</title>
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Magical Files">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Magical Files</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#">ملفات ماجيكال</a>
+    <a class="brand" href="#"><img src="logo.svg" alt="" width="34" height="34"><span>Magical Files</span></a>
     <div class="acts">
-      <button id="bellBtn" class="btn ic" aria-label="الإشعارات"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><b id="bellCount" class="hidden">0</b></button>
-      <button id="loginBtn" class="btn pri">دخول المشرف</button>
-      <button id="logoutBtn" class="btn hidden">خروج</button>
+      <button id="bellBtn" class="btn ic" aria-label="Notifications"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><b id="bellCount" class="hidden">0</b></button>
+      <button id="loginBtn" class="btn pri">Admin sign in</button>
+      <button id="logoutBtn" class="btn hidden">Sign out</button>
     </div>
   </header>
   <main>
     <section class="intro">
-      <h1>آخر إصدار من كل ملف، والقديم خلفه.</h1>
+      <h1>The latest version of every file, with older ones one tap away.</h1>
       <p id="count" class="mut"></p>
     </section>
     <section id="adminPanel" class="panel hidden">
-      <h2>رفع ملف جديد</h2>
+      <h2>Upload a file</h2>
       <form id="uploadForm">
         <input name="file" type="file" required class="drop">
-        <label>المجموعة<input name="groupName" required maxlength="100" placeholder="مثال: ex"></label>
-        <label>رقم الإصدار<input name="versionNumber" required pattern="\d+(\.\d+)*" placeholder="مثال: 9"></label>
+        <label>Group<input name="groupName" required maxlength="100" placeholder="e.g. ex"></label>
+        <label>Version<input name="versionNumber" required pattern="\d+(\.\d+)*" placeholder="e.g. 9"></label>
         <p id="groupHint" class="mut wide"></p>
-        <label class="wide">ملاحظة<textarea name="remark" maxlength="1000" rows="2" placeholder="ما الذي تغيّر في هذا الإصدار؟"></textarea></label>
-        <div class="wide foot"><span class="mut">يُستخرج اسم المجموعة والإصدار من اسم الملف تلقائيًا (ex v9 ← ex، 9).</span><button class="btn pri" type="submit">رفع الملف</button></div>
+        <label class="wide">Remark<textarea name="remark" maxlength="1000" rows="2" placeholder="What changed in this version?"></textarea></label>
+        <div class="wide foot"><span class="mut">Group and version are read from the file name (ex v9 → ex, 9).</span><button class="btn pri" type="submit">Upload</button></div>
       </form>
       <p id="uploadStatus" class="status" aria-live="polite"></p>
     </section>
-    <div class="bar"><input id="searchInput" type="search" placeholder="ابحث باسم الملف أو الملاحظة"></div>
+    <div class="bar"><input id="searchInput" type="search" placeholder="Search by file name or remark"></div>
     <div id="storageNotice" class="notice hidden"></div>
-    <div id="fileList"><div class="empty">جارٍ التحميل…</div></div>
+    <div id="fileList"><div class="empty">Loading…</div></div>
   </main>
   <dialog id="bellDialog">
-    <h2>الإشعارات</h2>
+    <h2>Notifications</h2>
     <div id="bellList"></div>
-    <div class="foot"><button id="notifyBtn" class="btn">تفعيل إشعارات المتصفح</button><button id="bellClose" class="btn">إغلاق</button></div>
+    <p id="pushNote" class="note"></p>
+    <div class="foot"><button id="pushBtn" class="btn pri">Turn on notifications</button><button id="bellClose" class="btn">Close</button></div>
   </dialog>
   <div id="toast" role="status"></div>
   <script src="config.js"></script>

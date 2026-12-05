@@ -1,33 +1,40 @@
 (() => {
-  const C = window.APP_CONFIG || {}, API = (C.API_BASE || "").replace(/\/$/, ""), CID = C.GOOGLE_CLIENT_ID || "", MAX = (C.MAX_MB || 50) * 1048576;
+  const C = window.APP_CONFIG || {}, API = (C.API_BASE || "").replace(/\/$/, ""), CID = C.GOOGLE_CLIENT_ID || "", VAPID = C.VAPID_PUBLIC_KEY || "", MAX = (C.MAX_MB || 50) * 1048576;
   const $ = id => document.getElementById(id);
   let files = [], isAdmin = false, known = new Set();
   const open = new Set(), SK = "mf_tok", SEEN = "mf_seen";
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const pushOK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const tok = () => { try { const t = JSON.parse(sessionStorage.getItem(SK) || "null"); return t && t.exp > Date.now() ? t.v : ""; } catch { return ""; } };
   const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtSize = n => (n = Number(n || 0)) < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
-  const fmtDate = s => new Date(s).toLocaleDateString("ar-SA-u-ca-gregory-nu-latn", { day: "numeric", month: "short", year: "numeric" });
-  const toast = m => { const t = $("toast"); t.textContent = m; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 3000); };
+  const fmtDate = s => new Date(s).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const toast = m => { const t = $("toast"); t.textContent = m; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 3200); };
+
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
   async function api(path, o = {}) {
     let r, j;
     try { r = await fetch(API + path, { ...o, headers: { ...(tok() ? { Authorization: `Bearer ${tok()}` } : {}), ...(o.headers || {}) } }); j = await r.json(); }
-    catch { throw new Error("تعذّر الاتصال بالخادم."); }
-    if (!r.ok || j?.ok === false) throw new Error(j?.error || `فشل الطلب (${r.status})`);
+    catch { throw new Error("Could not reach the server."); }
+    if (!r.ok || j?.ok === false) throw new Error(j?.error || `Request failed (${r.status})`);
     return j;
   }
+  const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
   function googleToken() {
     return new Promise((res, rej) => {
-      if (!CID) return rej(new Error("معرّف Google Client ID غير مضبوط في config.js"));
-      if (!window.google?.accounts?.oauth2) return rej(new Error("لم تُحمَّل مكتبة Google. حدّث الصفحة وحاول مرة أخرى."));
+      if (!CID) return rej(new Error("Google Client ID is missing in config.js."));
+      if (!window.google?.accounts?.oauth2) return rej(new Error("Google sign-in did not load. Refresh and try again."));
       google.accounts.oauth2.initTokenClient({
         client_id: CID, scope: "https://www.googleapis.com/auth/drive email",
         callback: r => {
-          if (r.error || !r.access_token) return rej(new Error(r.error_description || r.error || "فشل التفويض."));
+          if (r.error || !r.access_token) return rej(new Error(r.error_description || r.error || "Google authorization failed."));
           sessionStorage.setItem(SK, JSON.stringify({ v: r.access_token, exp: Date.now() + (Number(r.expires_in || 3600) - 60) * 1000 }));
           res(r.access_token);
         },
-        error_callback: e => rej(new Error(e.message || "أُغلقت نافذة Google."))
+        error_callback: e => rej(new Error(e.message || "The Google window was closed."))
       }).requestAccessToken();
     });
   }
@@ -38,18 +45,18 @@
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": type, "X-Upload-Content-Length": String(file.size) },
       body: JSON.stringify({ name: file.name, parents: [folderId] })
     });
-    if (!init.ok) throw new Error("تعذّر بدء الرفع إلى Drive: " + await init.text());
+    if (!init.ok) throw new Error("Could not start the Drive upload: " + await init.text());
     const url = init.headers.get("Location");
-    if (!url) throw new Error("لم يُرجع Drive رابط الرفع.");
+    if (!url) throw new Error("Drive did not return an upload URL.");
     const up = await fetch(url, { method: "PUT", headers: { "Content-Type": type }, body: file });
-    if (!up.ok) throw new Error("فشل الرفع إلى Drive: " + await up.text());
+    if (!up.ok) throw new Error("Drive upload failed: " + await up.text());
     return up.json();
   }
 
-  // ---- الإصدارات: استخراج المجموعة والرقم من اسم الملف ----
+  // ---- versions: group and version come from the file name ----
   function parseName(name) {
     const base = name.replace(/\.[^.]+$/, "").trim();
-    const m = base.match(/^(.*?)[\s_\-.(\[]+(?:v|ver|version|إصدار)[\s_\-.]*(\d+(?:\.\d+)*)[\s)\]]*$/i);
+    const m = base.match(/^(.*?)[\s_\-.(\[]+(?:v|ver|version)[\s_\-.]*(\d+(?:\.\d+)*)[\s)\]]*$/i);
     return m && m[1].trim() ? { group: m[1].replace(/[_\-.\s]+$/, "").trim(), version: m[2] } : { group: base, version: "" };
   }
   const cmpVer = (a, b) => {
@@ -72,75 +79,91 @@
     return p.join(".");
   }
 
-  // ---- العرض ----
+  // ---- list ----
   const ext = f => (f.original_name.split(".").pop() || "FILE").slice(0, 4).toUpperCase();
   function card(g) {
     const f = g.latest, n = g.older.length, isOpen = open.has(g.key), fresh = Date.now() - new Date(f.created_at) < 2592e5;
-    const del = id => isAdmin ? `<button class="btn dng" data-delete="${esc(id)}">حذف</button>` : "";
+    const del = id => isAdmin ? `<button class="btn dng" data-delete="${esc(id)}">Delete</button>` : "";
     return `<article class="card"><div class="row">
       <div class="ext">${esc(ext(f))}</div>
       <div class="info"><h3>${esc(f.original_name)}</h3>
-        <div class="meta"><span class="chip">الأحدث · v${esc(f.version_number)}</span>${fresh ? '<span class="chip new">جديد</span>' : ""}<span>${fmtSize(f.size_bytes)}</span><span>${fmtDate(f.created_at)}</span></div>
+        <div class="meta"><span class="chip">Latest · v${esc(f.version_number)}</span>${fresh ? '<span class="chip new">New</span>' : ""}<span>${fmtSize(f.size_bytes)}</span><span>${fmtDate(f.created_at)}</span></div>
         <p class="rem">${esc(f.remark)}</p></div>
-      <div class="side"><a class="btn pri" href="${esc(f.download_url)}" target="_blank" rel="noopener">تحميل</a>${del(f.id)}</div></div>
-      ${n ? `<button class="more" data-toggle="${esc(g.key)}" aria-expanded="${isOpen}">${isOpen ? "إخفاء" : "عرض"} الإصدارات السابقة (${n})</button>` : ""}
+      <div class="side"><a class="btn pri" href="${esc(f.download_url)}" target="_blank" rel="noopener">Download</a>${del(f.id)}</div></div>
+      ${n ? `<button class="more" data-toggle="${esc(g.key)}" aria-expanded="${isOpen}">${isOpen ? "Hide" : "Show"} previous versions (${n})</button>` : ""}
       ${n && isOpen ? `<div class="old">${g.older.map(o => `<div class="row"><div class="info"><h3>${esc(o.original_name)}</h3>
         <div class="meta"><span>v${esc(o.version_number)}</span><span>${fmtSize(o.size_bytes)}</span><span>${fmtDate(o.created_at)}</span></div><p class="rem">${esc(o.remark)}</p></div>
-        <div class="side"><a class="btn" href="${esc(o.download_url)}" target="_blank" rel="noopener">تحميل</a>${del(o.id)}</div></div>`).join("")}</div>` : ""}
+        <div class="side"><a class="btn" href="${esc(o.download_url)}" target="_blank" rel="noopener">Download</a>${del(o.id)}</div></div>`).join("")}</div>` : ""}
     </article>`;
   }
   function render() {
     const q = $("searchInput").value.trim().toLowerCase();
     const gs = groupFiles(files.filter(f => [f.original_name, f.group_name, f.remark].join(" ").toLowerCase().includes(q)));
-    $("count").textContent = `${groupFiles(files).length} ملف · ${files.length} إصدار`;
-    $("fileList").innerHTML = gs.length ? gs.map(card).join("") : `<div class="empty">${files.length ? "لا توجد نتائج مطابقة." : "لا توجد ملفات بعد."}</div>`;
+    $("count").textContent = `${groupFiles(files).length} files · ${files.length} versions`;
+    $("fileList").innerHTML = gs.length ? gs.map(card).join("") : `<div class="empty">${files.length ? "No matching files." : "No files yet."}</div>`;
     $("adminPanel").classList.toggle("hidden", !isAdmin);
     $("loginBtn").classList.toggle("hidden", isAdmin);
     $("logoutBtn").classList.toggle("hidden", !isAdmin);
     const n = unseen().length; $("bellCount").textContent = n; $("bellCount").classList.toggle("hidden", !n);
   }
 
-  // ---- الإشعارات ----
+  // ---- notifications ----
   const seen = () => Number(localStorage.getItem(SEEN) || 0);
   const unseen = () => files.filter(f => new Date(f.created_at) > seen());
   async function loadFiles(initial) {
     try {
       const next = (await api("/api/files")).files || [];
-      if (!initial) {
-        const fresh = next.filter(f => !known.has(f.id));
-        if (fresh.length) {
-          toast(`ملف جديد: ${fresh[0].original_name}`);
-          if ("Notification" in window && Notification.permission === "granted") new Notification("ملف جديد", { body: `${fresh[0].original_name}\n${fresh[0].remark || ""}` });
-        }
-      }
+      if (!initial) { const fresh = next.filter(f => !known.has(f.id)); if (fresh.length) toast(`New file: ${fresh[0].original_name} (v${fresh[0].version_number})`); }
       files = next; known = new Set(files.map(f => f.id));
       const used = files.reduce((s, f) => s + Number(f.size_bytes || 0), 0);
       $("storageNotice").classList.toggle("hidden", used < 8 * 1073741824);
-      $("storageNotice").textContent = `تنبيه: حجم الملفات المسجّلة ≈ ${(used / 1073741824).toFixed(2)} GB، ومساحة Google Drive المجانية 15 GB.`;
+      $("storageNotice").textContent = `Heads up: about ${(used / 1073741824).toFixed(2)} GB of files are recorded. Free Google Drive storage is 15 GB.`;
       render();
     } catch (e) { if (initial) $("fileList").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }
+  const getSub = async () => { if (!pushOK) return null; const reg = await navigator.serviceWorker.getRegistration(); return reg ? reg.pushManager.getSubscription() : null; };
+  const urlB64 = s => { const r = atob((s + "=".repeat((4 - s.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...r].map(c => c.charCodeAt(0))); };
+  async function pushUI() {
+    const btn = $("pushBtn"), note = $("pushNote");
+    if (isIOS && !standalone) { note.textContent = "On iPhone: tap Share, then Add to Home Screen. Open Magical Files from your Home Screen and turn notifications on here."; btn.classList.add("hidden"); return; }
+    if (!pushOK) { note.textContent = "This browser does not support push notifications."; btn.classList.add("hidden"); return; }
+    btn.classList.remove("hidden");
+    const on = !!(await getSub()) && Notification.permission === "granted";
+    btn.textContent = on ? "Turn off notifications" : "Turn on notifications";
+    btn.classList.toggle("pri", !on);
+    note.textContent = on ? "You will get a notification for every new upload, even when the site is closed." : Notification.permission === "denied" ? "Notifications are blocked. Allow them for this site in your browser or phone settings." : "";
+  }
+  $("pushBtn").onclick = async () => {
+    try {
+      if (await getSub()) { const s = await getSub(); await post("/api/unsubscribe", { endpoint: s.endpoint }).catch(() => {}); await s.unsubscribe(); toast("Notifications are off."); }
+      else {
+        if (!VAPID) throw new Error("Push notifications are not configured yet.");
+        if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications were not allowed.");
+        const reg = await navigator.serviceWorker.register("sw.js"); await navigator.serviceWorker.ready;
+        const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(VAPID) });
+        await post("/api/subscribe", sub.toJSON());
+        toast("Notifications are on.");
+      }
+    } catch (e) { toast(e.message); }
+    pushUI();
+  };
   $("bellBtn").onclick = () => {
     const list = unseen().length ? unseen() : [...files].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5);
-    $("bellList").innerHTML = list.length ? list.map(f => `<div><a href="${esc(f.download_url)}" target="_blank" rel="noopener">${esc(f.original_name)}</a><div class="mut">v${esc(f.version_number)} · ${fmtDate(f.created_at)}</div></div>`).join("") : '<p class="mut">لا توجد إشعارات.</p>';
-    $("bellDialog").showModal();
+    $("bellList").innerHTML = list.length ? list.map(f => `<div><a href="${esc(f.download_url)}" target="_blank" rel="noopener">${esc(f.original_name)}</a><div>Version ${esc(f.version_number)}</div><div class="mut">${esc(f.remark)}</div></div>`).join("") : '<p class="mut">No notifications yet.</p>';
+    $("bellDialog").showModal(); pushUI();
     localStorage.setItem(SEEN, String(Date.now())); render();
   };
   $("bellClose").onclick = () => $("bellDialog").close();
-  $("notifyBtn").onclick = async () => {
-    if (!("Notification" in window)) return toast("المتصفح لا يدعم الإشعارات.");
-    toast((await Notification.requestPermission()) === "granted" ? "فُعّلت الإشعارات أثناء فتح الموقع." : "لم يُمنح إذن الإشعارات.");
-  };
 
-  // ---- المشرف ----
+  // ---- admin ----
   $("loginBtn").onclick = async () => {
     try {
       await googleToken();
-      if (!(await api("/api/me")).admin) { sessionStorage.removeItem(SK); return toast("هذا الحساب ليس ضمن المشرفين."); }
-      isAdmin = true; render(); toast("تم تسجيل الدخول.");
+      if (!(await api("/api/me")).admin) { sessionStorage.removeItem(SK); return toast("This account is not an admin."); }
+      isAdmin = true; render(); toast("Signed in.");
     } catch (e) { toast(e.message); }
   };
-  $("logoutBtn").onclick = () => { sessionStorage.removeItem(SK); isAdmin = false; render(); toast("تم تسجيل الخروج."); };
+  $("logoutBtn").onclick = () => { sessionStorage.removeItem(SK); isAdmin = false; render(); toast("Signed out."); };
 
   const form = $("uploadForm");
   form.elements.file.onchange = () => {
@@ -154,30 +177,29 @@
   function hint() {
     const g = form.elements.groupName.value.trim();
     const items = g ? files.filter(f => keyOf(f) === g.toLowerCase()).sort(byVer) : [];
-    $("groupHint").textContent = items.length ? `مجموعة موجودة، آخر إصدار فيها v${items[0].version_number}. سيصبح هذا الرفع إصدارًا جديدًا ضمنها.` : g ? "مجموعة جديدة." : "";
+    $("groupHint").textContent = items.length ? `Existing group. Its latest version is v${items[0].version_number}; this upload becomes a new version.` : g ? "New group." : "";
   }
   form.onsubmit = async e => {
     e.preventDefault();
     const fd = new FormData(form), file = fd.get("file"), groupName = String(fd.get("groupName")).trim(), versionNumber = String(fd.get("versionNumber")).trim(), remark = String(fd.get("remark")).trim();
     const st = $("uploadStatus"), btn = form.querySelector('[type="submit"]');
-    if (!file || !file.size) return st.textContent = "اختر ملفًا.";
-    if (file.size > MAX) return st.textContent = `حجم الملف أكبر من ${C.MAX_MB || 50} MB.`;
-    if (!groupName || !/^\d+(\.\d+)*$/.test(versionNumber)) return st.textContent = "أدخل اسم مجموعة ورقم إصدار صحيحًا.";
+    if (!file || !file.size) return st.textContent = "Choose a file.";
+    if (file.size > MAX) return st.textContent = `The file is larger than ${C.MAX_MB || 50} MB.`;
+    if (!groupName || !/^\d+(\.\d+)*$/.test(versionNumber)) return st.textContent = "Enter a group name and a valid version number.";
     btn.disabled = true;
     try {
-      st.textContent = "بانتظار تفويض Google…";
+      st.textContent = "Waiting for Google authorization…";
       const t = tok() || await googleToken();
       const cfg = await api("/api/config");
-      if (!cfg.driveFolderId) throw new Error("مجلد Drive غير مضبوط في الخادم.");
-      st.textContent = "جارٍ رفع الملف إلى Google Drive…";
+      if (!cfg.driveFolderId) throw new Error("The Drive folder is not configured on the server.");
+      st.textContent = "Uploading to Google Drive…";
       const up = await uploadToDrive(file, t, cfg.driveFolderId);
-      if (!up.id) throw new Error("لم يُرجع Drive معرّف الملف.");
-      st.textContent = "جارٍ حفظ البيانات…";
-      await api("/api/register-upload", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ driveFileId: up.id, originalName: file.name, groupName, versionNumber, remark, sizeBytes: file.size, mimeType: file.type || "application/octet-stream" }) });
+      if (!up.id) throw new Error("Drive did not return a file ID.");
+      st.textContent = "Saving file details and sending notifications…";
+      await post("/api/register-upload", { driveFileId: up.id, originalName: file.name, groupName, versionNumber, remark, sizeBytes: file.size, mimeType: file.type || "application/octet-stream" });
       form.reset(); $("groupHint").textContent = "";
-      st.textContent = "تم الرفع، وأُرسل إشعار بالبريد.";
-      toast("تم رفع الملف."); await loadFiles(true);
+      st.textContent = "Uploaded. Subscribers have been notified.";
+      toast("File uploaded."); await loadFiles(true);
     } catch (err) { st.textContent = err.message; }
     finally { btn.disabled = false; }
   };
@@ -186,8 +208,8 @@
     const t = e.target.closest("[data-toggle]");
     if (t) { const k = t.dataset.toggle; open.has(k) ? open.delete(k) : open.add(k); render(); return; }
     const d = e.target.closest("[data-delete]");
-    if (d && confirm("حذف هذا الإصدار نهائيًا؟")) {
-      try { await api(`/api/files/${encodeURIComponent(d.dataset.delete)}`, { method: "DELETE" }); toast("تم الحذف."); await loadFiles(true); }
+    if (d && confirm("Delete this version permanently?")) {
+      try { await api(`/api/files/${encodeURIComponent(d.dataset.delete)}`, { method: "DELETE" }); toast("Deleted."); await loadFiles(true); }
       catch (err) { toast(err.message); }
     }
   });
